@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import google.generativeai as genai
 import streamlit as st
@@ -7,6 +8,7 @@ from langchain_community.document_loaders import PyPDFLoader
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 from langchain_community.vectorstores import Chroma
 from langchain_community.embeddings import HuggingFaceEmbeddings
+
 
 load_dotenv()
 genai.configure(api_key=os.getenv("GOOGLE_API_KEY"))
@@ -101,13 +103,60 @@ for message in st.session_state.messages:
 # --- SAFE LLM CALL ---
 def ask_gemini_safely(prompt):
     try:
-        model = genai.GenerativeModel("models/gemini-3.8-flash")
+        model = genai.GenerativeModel("models/gemini-3.5-flash-lite")
         response = model.generate_content(prompt)
         return response.text
     except Exception as e:
-        if "429" in str(e) or "RESOURCE_EXHAUSTED" in str(e):
-            return "⚠️ **Google Free API Rate Limit Reached (15 req/min).** Please wait 10 seconds and ask again."
-        return f"❌ API Error: {e}"
+        print(str(e))
+        return f"API Error:{e}"
+    return response.text
+def keyword_search(vectorstore,query,k =3):
+    data = vectorstore.get()
+
+    documents = data.get("documents") or []
+    metadata = data.get("metadata") or []
+
+    stop_words = {
+        "what","is","the","a","an","of","in","for","to","and","how","can","i","my","about"
+    }
+    keywords = set(
+        re.findall(r"\b[\w-]+\b",query.lower())
+    )- stop_words
+    score = len(keyword & tokens)
+
+    if score>0:
+        doc = Document(
+            page_content = text,
+            metadata = metadatas[i] or {}
+            if i<len(metadatas) else {}
+        )
+        result.append((score,doc))
+    results.sort(key = lambda x:x[0],reverse = True)
+    return [doc for score,doc in results[:k]]
+
+def hybrid_search(vectorstore,query , k=3):
+    semantic_docs = vectorstore.similarity_search(
+        query,k=k
+    )
+    keyword_docs= keyword_search(
+        vectorstore,query,k=k
+    )
+    combined = []
+    seen = set()
+
+    for i in range(k):
+        for docs in (keyword_docs,semantic_docs):
+            if i>= len(docs):
+                continue
+            doc = docs[i]
+            key = doc.page_content.strip()
+            if key not in seen:
+                seen.add(key)
+                combined.append(doc)
+
+            if len(combined)>=K:
+                return combined
+    return combined
 
 # --- USER QUERY LOOP ---
 if user_query := st.chat_input("Ask anything about company HR policies..."):
